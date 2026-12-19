@@ -453,8 +453,7 @@ jobs:
           if [[ "${SUITE_DIR}" == "lifecycle" ]] \
             && sudo podman run --rm --quiet --entrypoint /bin/sh "${IMAGE}" -c 'command -v bootupctl' >/dev/null 2>&1; then
             FIRMWARE_BOOT=true
-          elif [[ "${SUITE_DIR}" == "lifecycle" ]] \
-            && sudo podman run --rm --quiet --entrypoint /bin/sh "${IMAGE}" -c \
+          elif sudo podman run --rm --quiet --entrypoint /bin/sh "${IMAGE}" -c \
                  'grep -lq composefs-backend /usr/lib/bootc/install/*.toml 2>/dev/null || grep -Eq "^[[:space:]]*bootloader[[:space:]]*=[[:space:]]*\"systemd\"" /usr/lib/bootc/install/*.toml 2>/dev/null' >/dev/null 2>&1; then
             # Composefs images (e.g. dakota) ship no bootupd, so they fall through
             # the bootupctl probe above. Detect them from the install config and
