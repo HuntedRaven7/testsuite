@@ -883,6 +883,7 @@ jobs:
             # images (Dakota, GNOME OS) ship %wheel ALL=(ALL) ALL as
             # sudoers.d/wheel, and bluefin-test is in wheel, so this file must
             # sort after "wheel" or sudo asks for a password over SSH.
+            sudo mkdir -p "${DEP_ETC}/sudoers.d"
             printf 'bluefin-test ALL=(ALL) NOPASSWD:ALL\n' | \
               sudo tee "${DEP_ETC}/sudoers.d/zz-bluefin-test"
             sudo chmod 440 "${DEP_ETC}/sudoers.d/zz-bluefin-test"
