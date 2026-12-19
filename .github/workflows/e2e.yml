@@ -763,7 +763,14 @@ jobs:
           mkdir -p "${SELINUX_DIR}"
           if [[ "${SELINUX_EXPECTED}" == enforcing ]]; then
             for DEP in $(sudo find "${STATEROOT}/deploy" -maxdepth 1 -mindepth 1 -type d 2>/dev/null); do
-              sudo python3 -I scripts/selinux_qualify.py unlabeled --root "${DEP}" "${DEP}/etc" \
+              # Composefs deployments have no on-disk ${DEP}/etc; their
+              # writable /etc is the shared stateroot state overlay.
+              if [[ "${COMPOSEFS}" == "true" ]]; then
+                DEP_ETC="/mnt/root/state/os/default/etc"
+              else
+                DEP_ETC="${DEP}/etc"
+              fi
+              sudo python3 -I scripts/selinux_qualify.py unlabeled --root "${DEP}" "${DEP_ETC}" \
                 > "${SELINUX_DIR}/baseline-unlabeled-$(basename "${DEP}").txt"
             done
             sudo python3 -I scripts/selinux_qualify.py unlabeled --root "${STATEROOT}" "${VAR}" \
@@ -793,40 +800,45 @@ jobs:
           fi
           for DEP in $(sudo find "${STATEROOT}/deploy" \
               -maxdepth 1 -mindepth 1 -type d 2>/dev/null); do
+            if [[ "${COMPOSEFS}" == "true" ]]; then
+              DEP_ETC="/mnt/root/state/os/default/etc"
+            else
+              DEP_ETC="${DEP}/etc"
+            fi
             # CI VMs are not users: opt out of the daily countme ping
             # (projectbluefin-countme.service honours this marker).
-            sudo mkdir -p "${DEP}/etc/projectbluefin/countme"
-            sudo touch "${DEP}/etc/projectbluefin/countme/disabled"
+            sudo mkdir -p "${DEP_ETC}/projectbluefin/countme"
+            sudo touch "${DEP_ETC}/projectbluefin/countme/disabled"
 
             # Enable sshd
-            sudo mkdir -p "${DEP}/etc/systemd/system/multi-user.target.wants/"
+            sudo mkdir -p "${DEP_ETC}/systemd/system/multi-user.target.wants/"
             sudo ln -sf /usr/lib/systemd/system/sshd.service \
-              "${DEP}/etc/systemd/system/multi-user.target.wants/sshd.service"
+              "${DEP_ETC}/systemd/system/multi-user.target.wants/sshd.service"
 
             # Pre-generate SSH host keys so sshd starts without key-gen delay
             sudo ssh-keygen -A -f "${DEP}" 2>/dev/null || true
 
             # Create bluefin-test user (UID 1001)
-            if ! sudo grep -q '^bluefin-test:' "${DEP}/etc/passwd" 2>/dev/null; then
+            if ! sudo grep -q '^bluefin-test:' "${DEP_ETC}/passwd" 2>/dev/null; then
               printf 'bluefin-test:x:%d:%d:Bluefin Test:/var/home/bluefin-test:/bin/bash\n' \
-                "${BFT_UID}" "${BFT_UID}" | sudo tee -a "${DEP}/etc/passwd"
+                "${BFT_UID}" "${BFT_UID}" | sudo tee -a "${DEP_ETC}/passwd"
               # Use '*' (no-password, not locked) so pam_unix account check passes
-              printf 'bluefin-test:*:19000:0:99999:7:::\n' | sudo tee -a "${DEP}/etc/shadow"
-              printf 'bluefin-test:x:%d:\n' "${BFT_UID}" | sudo tee -a "${DEP}/etc/group"
+              printf 'bluefin-test:*:19000:0:99999:7:::\n' | sudo tee -a "${DEP_ETC}/shadow"
+              printf 'bluefin-test:x:%d:\n' "${BFT_UID}" | sudo tee -a "${DEP_ETC}/group"
               # Add it to wheel like a real first-run (administrator) account:
               # common's org.ublue.privileged.user.setup polkit rule grants
               # wheel only (projectbluefin/common#1108), so without it the
               # 99-privileged.sh hook's pkexec is denied and
               # ublue-user-setup.service fails. Appends to the member list,
               # with a comma when wheel already has members.
-              sudo sed -i -E '/^wheel:/{s/([^:])$/\1,bluefin-test/;s/:$/:bluefin-test/}' "${DEP}/etc/group"
+              sudo sed -i -E '/^wheel:/{s/([^:])$/\1,bluefin-test/;s/:$/:bluefin-test/}' "${DEP_ETC}/group"
             fi
 
             # chairlift suite only (#1326): see CHAIRLIFT_PW above.
             # sed and grep -q, never tee, so the hash is not echoed to the log.
             if [[ "${SUITE_DIR}" == "chairlift" ]]; then
-              sudo sed -i -E "s|^bluefin-test:[^:]*:|bluefin-test:${CHAIRLIFT_PW_HASH}:|" "${DEP}/etc/shadow"
-              if ! sudo grep -q '^bluefin-test:\$6\$' "${DEP}/etc/shadow"; then
+              sudo sed -i -E "s|^bluefin-test:[^:]*:|bluefin-test:${CHAIRLIFT_PW_HASH}:|" "${DEP_ETC}/shadow"
+              if ! sudo grep -q '^bluefin-test:\$6\$' "${DEP_ETC}/shadow"; then
                 echo "::error title=chairlift password not set::the guest shadow file has no sha512 hash for bluefin-test"
                 exit 1
               fi
@@ -837,10 +849,10 @@ jobs:
               # the session user, so without this it cannot write the folder
               # and the cask never installs. Making bluefin-test the first
               # account instead would change every suite (#1326).
-              sudo mkdir -p "${DEP}/etc/systemd/system/brew-setup.service.d"
+              sudo mkdir -p "${DEP_ETC}/systemd/system/brew-setup.service.d"
               printf '[Service]\nExecStartPost=/usr/bin/chown -R %d:%d /home/linuxbrew\n' \
                 "${BFT_UID}" "${BFT_UID}" | \
-                sudo tee "${DEP}/etc/systemd/system/brew-setup.service.d/10-ci-test-user.conf" > /dev/null
+                sudo tee "${DEP_ETC}/systemd/system/brew-setup.service.d/10-ci-test-user.conf" > /dev/null
             fi
 
             # sshd drop-in: named 00- so it sorts BEFORE 20-systemd-userdb.conf.
@@ -851,20 +863,20 @@ jobs:
             # 00-ci-auth.conf we ensure our AuthorizedKeysCommand takes effect and
             # the userdbctl command in 20-systemd-userdb.conf is ignored.
             # /bin/cat just outputs the key file — no userdb socket dependency.
-            sudo mkdir -p "${DEP}/etc/ssh/sshd_config.d/"
+            sudo mkdir -p "${DEP_ETC}/ssh/sshd_config.d/"
             printf 'PubkeyAuthentication yes\nPermitUserEnvironment yes\nAuthorizedKeysCommand /bin/cat /etc/ssh/ci-authorized-keys\nAuthorizedKeysCommandUser root\n' | \
-              sudo tee "${DEP}/etc/ssh/sshd_config.d/00-ci-auth.conf"
+              sudo tee "${DEP_ETC}/ssh/sshd_config.d/00-ci-auth.conf"
 
             # Create home dir via tmpfiles.d so it exists at runtime regardless
             # of whether bootc initialises the stateroot var from the image's /var.
-            sudo mkdir -p "${DEP}/etc/tmpfiles.d/"
+            sudo mkdir -p "${DEP_ETC}/tmpfiles.d/"
             # Non-recursive `d` only: a recursive `Z` on the home would walk
             # the runner container's Podman storage on every later boot and
             # trip systemd-tmpfiles SELinux denials (#1205, run 43535082068).
             printf 'd /var/home/bluefin-test 0700 %d %d -\nd /var/home/bluefin-test/.ssh 0700 %d %d -\n' \
               "${BFT_UID}" "${BFT_UID}" \
               "${BFT_UID}" "${BFT_UID}" | \
-              sudo tee "${DEP}/etc/tmpfiles.d/ci-user.conf"
+              sudo tee "${DEP_ETC}/tmpfiles.d/ci-user.conf"
 
             # Passwordless sudo for test operations. sudoers.d is read in
             # lexical order and the last matching rule wins: freedesktop-sdk
@@ -872,43 +884,43 @@ jobs:
             # sudoers.d/wheel, and bluefin-test is in wheel, so this file must
             # sort after "wheel" or sudo asks for a password over SSH.
             printf 'bluefin-test ALL=(ALL) NOPASSWD:ALL\n' | \
-              sudo tee "${DEP}/etc/sudoers.d/zz-bluefin-test"
-            sudo chmod 440 "${DEP}/etc/sudoers.d/zz-bluefin-test"
+              sudo tee "${DEP_ETC}/sudoers.d/zz-bluefin-test"
+            sudo chmod 440 "${DEP_ETC}/sudoers.d/zz-bluefin-test"
 
             # Pre-bake GDM autologin
-            sudo mkdir -p "${DEP}/etc/gdm"
+            sudo mkdir -p "${DEP_ETC}/gdm"
             printf '[daemon]\nAutomaticLoginEnable=True\nAutomaticLogin=bluefin-test\n' | \
-              sudo tee "${DEP}/etc/gdm/custom.conf"
+              sudo tee "${DEP_ETC}/gdm/custom.conf"
 
             # KDE/Plasma suites need SDDM autologin and deterministic session settings.
             # These files are harmless on GNOME images and required on KDE images.
             if [[ "${SUITE_DIR}" == kde* ]]; then
-              sudo mkdir -p "${DEP}/etc/sddm.conf.d"
+              sudo mkdir -p "${DEP_ETC}/sddm.conf.d"
               printf '[Autologin]\nUser=bluefin-test\nSession=plasmawayland.desktop\nRelogin=false\n\n[X11]\nMinimumVT=1\n' | \
-                sudo tee "${DEP}/etc/sddm.conf.d/00-ci-autologin.conf" >/dev/null
+                sudo tee "${DEP_ETC}/sddm.conf.d/00-ci-autologin.conf" >/dev/null
 
               # Determinism drop-in: disable animations, force software GL, enable a11y.
-              sudo mkdir -p "${DEP}/etc/environment.d"
+              sudo mkdir -p "${DEP_ETC}/environment.d"
               printf 'KWIN_WAYLAND_NO_PERMISSION_CHECKS=1\nKWIN_SCREENSHOT_NO_PERMISSION_CHECKS=1\nQT_ACCESSIBILITY=1\nQT_LINUX_ACCESSIBILITY_ALWAYS_ON=1\nQT_QPA_PLATFORM=wayland\nLIBGL_ALWAYS_SOFTWARE=1\nKWIN_NO_ANIMATIONS=1\nQT_NO_ANIMATIONS=1\nMESA_LOADER_DRIVER_OVERRIDE=llvmpipe\n' | \
-                sudo tee "${DEP}/etc/environment.d/99-kde-ci.conf" >/dev/null
+                sudo tee "${DEP_ETC}/environment.d/99-kde-ci.conf" >/dev/null
             fi
 
             # Allow the unsafe-mode test extension without replacing the image's
             # enabled-extensions default. It is enabled in the user database
             # after the GNOME session starts.
-            sudo mkdir -p "${DEP}/etc/dconf/db/local.d"
+            sudo mkdir -p "${DEP_ETC}/dconf/db/local.d"
             printf '[org/gnome/shell]\nallow-extension-installation=true\n' | \
-              sudo tee "${DEP}/etc/dconf/db/local.d/00-ci-testing" > /dev/null
+              sudo tee "${DEP_ETC}/dconf/db/local.d/00-ci-testing" > /dev/null
             # Best-effort compile: works if host glibc matches the deployment binary.
             # If this fails (glibc mismatch), dconf-service will auto-compile on first start.
             sudo chroot "${DEP}" /bin/sh -c 'dconf update 2>/dev/null || true' 2>/dev/null || true
 
             # Mask CI-irrelevant services to shorten first-boot systemd startup
             for svc in bluetooth cups cups.path cups.socket cups.browsed avahi-daemon avahi-daemon.socket ModemManager fwupd colord podman-auto-update malcontent-control blueman-mechanism gnome-remote-desktop; do
-              sudo ln -sf /dev/null "${DEP}/etc/systemd/system/${svc}.service" 2>/dev/null || true
-              sudo ln -sf /dev/null "${DEP}/etc/systemd/system/${svc}.socket" 2>/dev/null || true
-              sudo ln -sf /dev/null "${DEP}/etc/systemd/system/${svc}.path" 2>/dev/null || true
-              sudo ln -sf /dev/null "${DEP}/etc/systemd/system/${svc}.timer" 2>/dev/null || true
+              sudo ln -sf /dev/null "${DEP_ETC}/systemd/system/${svc}.service" 2>/dev/null || true
+              sudo ln -sf /dev/null "${DEP_ETC}/systemd/system/${svc}.socket" 2>/dev/null || true
+              sudo ln -sf /dev/null "${DEP_ETC}/systemd/system/${svc}.path" 2>/dev/null || true
+              sudo ln -sf /dev/null "${DEP_ETC}/systemd/system/${svc}.timer" 2>/dev/null || true
             done
           done
 
@@ -979,9 +991,14 @@ jobs:
           # Write key to AuthorizedKeysCommand target in every deployment
           for DEP in $(sudo find "${STATEROOT}/deploy" \
               -maxdepth 1 -mindepth 1 -type d 2>/dev/null); do
-            sudo cp /tmp/vm_key.pub "${DEP}/etc/ssh/ci-authorized-keys"
-            sudo chown root:root "${DEP}/etc/ssh/ci-authorized-keys"
-            sudo chmod 644 "${DEP}/etc/ssh/ci-authorized-keys"
+            if [[ "${COMPOSEFS}" == "true" ]]; then
+              DEP_ETC="/mnt/root/state/os/default/etc"
+            else
+              DEP_ETC="${DEP}/etc"
+            fi
+            sudo cp /tmp/vm_key.pub "${DEP_ETC}/ssh/ci-authorized-keys"
+            sudo chown root:root "${DEP_ETC}/ssh/ci-authorized-keys"
+            sudo chmod 644 "${DEP_ETC}/ssh/ci-authorized-keys"
           done
 
           # Label exactly the files the harness added, using the candidate's own
@@ -1015,12 +1032,17 @@ jobs:
               fi
             }
             for DEP in $(sudo find "${STATEROOT}/deploy" -maxdepth 1 -mindepth 1 -type d 2>/dev/null); do
+              if [[ "${COMPOSEFS}" == "true" ]]; then
+                DEP_ETC="/mnt/root/state/os/default/etc"
+              else
+                DEP_ETC="${DEP}/etc"
+              fi
               NAME=$(basename "${DEP}")
               label_harness_files "${DEP}" \
-                "${DEP}/etc/selinux/${SELINUX_POLICY}/contexts/files/file_contexts" \
+                "${DEP_ETC}/selinux/${SELINUX_POLICY}/contexts/files/file_contexts" \
                 "${SELINUX_DIR}/baseline-unlabeled-${NAME}.txt" \
                 "${SELINUX_DIR}/harness-labeled-${NAME}.txt" \
-                "${DEP}/etc"
+                "${DEP_ETC}"
             done
             label_harness_files "${STATEROOT}" \
               "${D}/etc/selinux/${SELINUX_POLICY}/contexts/files/file_contexts" \
@@ -1034,10 +1056,15 @@ jobs:
           echo "=== ci-authorized-keys ==="
           for DEP in $(sudo find "${STATEROOT}/deploy" \
               -maxdepth 1 -mindepth 1 -type d 2>/dev/null); do
-            echo "--- ${DEP}/etc/ssh/ci-authorized-keys ---"
-            sudo cat "${DEP}/etc/ssh/ci-authorized-keys" || echo "(missing)"
-            echo "--- ${DEP}/etc/ssh/sshd_config.d/00-ci-auth.conf ---"
-            sudo cat "${DEP}/etc/ssh/sshd_config.d/00-ci-auth.conf" || echo "(missing)"
+            if [[ "${COMPOSEFS}" == "true" ]]; then
+              DEP_ETC="/mnt/root/state/os/default/etc"
+            else
+              DEP_ETC="${DEP}/etc"
+            fi
+            echo "--- ${DEP_ETC}/ssh/ci-authorized-keys ---"
+            sudo cat "${DEP_ETC}/ssh/ci-authorized-keys" || echo "(missing)"
+            echo "--- ${DEP_ETC}/ssh/sshd_config.d/00-ci-auth.conf ---"
+            sudo cat "${DEP_ETC}/ssh/sshd_config.d/00-ci-auth.conf" || echo "(missing)"
           done
           echo "=== /var/home authorized_keys ==="
           sudo ls -la "${VAR}/home/bluefin-test/.ssh/" || echo "(missing)"
