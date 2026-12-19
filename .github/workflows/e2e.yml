@@ -243,6 +243,16 @@ jobs:
       RUNNER_IMAGE: ${{ startsWith(matrix.suite, 'kde') && 'ghcr.io/projectbluefin/testsuite-kde-runner:kde-runner' || 'ghcr.io/projectbluefin/testsuite:runner' }}
 
     steps:
+      # Some runner images ship no OVMF firmware at all. Install the package
+      # when neither variable-store variant is present; the boot step keeps
+      # its own 4M/2M selection logic.
+      - name: Ensure OVMF is installed
+        run: |
+          if [[ ! -f /usr/share/OVMF/OVMF_VARS_4M.fd && ! -f /usr/share/OVMF/OVMF_VARS.fd ]]; then
+            sudo apt-get update
+            sudo apt-get install -y ovmf
+          fi
+
       # Always fetch the latest testsuite tests so test fixes are picked up
       # immediately. Default to projectbluefin/testsuite so that caller repos
       # (e.g. projectbluefin/common, dakota) without their own tests/ directory
