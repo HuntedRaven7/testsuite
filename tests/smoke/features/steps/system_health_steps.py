@@ -6,7 +6,9 @@ import subprocess
 import time
 
 from behave import step
+from tests.shared.image_family import image_under_test
 from tests.shared.ssh_config import ssh_argv
+from tests.shared.workstation_expectations import expected_failed_units_in_vm
 try:
     from qecore.common_steps import *  # noqa: F401,F403
 except Exception:  # noqa: BLE001
@@ -243,6 +245,11 @@ def no_failed_systemd_units_at_boot(context) -> None:
                     print(f"Ignoring failed {unit}: {reason}", flush=True)
                     continue
                 failed_units.append(f"{stripped} (not excused: {reason})")
+                continue
+            if unit in expected_failed_units_in_vm(
+                image_under_test(), in_vm=_running_in_vm()
+            ):
+                print(f"Ignoring failed {unit}: composed Workstation image, VM-only unit", flush=True)
                 continue
             failed_units.append(stripped)
 

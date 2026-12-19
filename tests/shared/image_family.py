@@ -67,3 +67,8 @@ def is_dakota_family_image(image: str) -> bool:
 
 def is_utah_image(image: str) -> bool:
     return "utah" in image_name(image)
+
+
+def is_workstation_image(image: str) -> bool:
+    """Return True for HuntedRaven7/Workstation, including its sha-tagged images."""
+    return "workstation" in image_name(image)
