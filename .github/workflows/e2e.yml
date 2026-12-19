@@ -1091,8 +1091,15 @@ jobs:
           if [[ "${FIRMWARE_BOOT}" == "true" ]]; then
             # OVMF code read-only plus a fresh copy of the variable store; a
             # guest reboot goes back through the loader to the default entry.
-            cp /usr/share/OVMF/OVMF_VARS_4M.fd ./ovmf-vars.fd
-            BOOT_ARGS=(-drive "if=pflash,format=raw,unit=0,file=/usr/share/OVMF/OVMF_CODE_4M.fd,readonly=on"
+            # Prefer the 4M variants; ubuntu-24.04 ships only the 2M ones.
+            OVMF_CODE=/usr/share/OVMF/OVMF_CODE.fd
+            OVMF_VARS=/usr/share/OVMF/OVMF_VARS.fd
+            if [[ -f /usr/share/OVMF/OVMF_CODE_4M.fd && -f /usr/share/OVMF/OVMF_VARS_4M.fd ]]; then
+              OVMF_CODE=/usr/share/OVMF/OVMF_CODE_4M.fd
+              OVMF_VARS=/usr/share/OVMF/OVMF_VARS_4M.fd
+            fi
+            cp "${OVMF_VARS}" ./ovmf-vars.fd
+            BOOT_ARGS=(-drive "if=pflash,format=raw,unit=0,file=${OVMF_CODE},readonly=on"
                        -drive "if=pflash,format=raw,unit=1,file=$(pwd)/ovmf-vars.fd")
           fi
 
